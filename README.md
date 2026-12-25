@@ -38,7 +38,7 @@ This is the gate-level simulation in production mode, with four data lanes. The 
 
 ![Both dies to scale. The conventional chip has 23 signal pins and is 680 µm wide. The SPI-Scan chip has 10 signal pins and is 643 µm wide.](images/dies.png)
 
-SPI-Scan needs 13 fewer pins, and by my estimate the die is about 11% smaller. Coverage is the same on both chips, because they share the core netlist and all 1,685 patterns. The production test takes 1.86 ms instead of 1.71 ms, about 9% longer, and borrows the RX and CLKOUT pins as extra data lanes.
+SPI-Scan needs 13 fewer pins. By my estimate the die is about 11% smaller with flip-chip pads, or 8% with wire-bond pads. Coverage is the same on both chips, because they share the core netlist and all 1,685 patterns. The production test takes 1.86 ms instead of 1.71 ms, about 9% longer, and borrows the RX and CLKOUT pins as extra data lanes.
 
 ## Does it find broken chips?
 
@@ -67,7 +67,7 @@ Built with Design Compiler, DFTMAX, TestMAX ATPG, VC Formal, VCS, Formality, IC 
 
 ## Scope
 
-All results come from simulation, formal proof and post-layout sign-off. The chip was not fabricated. The pad ring is drawn from the pad sizes in the library, so the die sizes are estimates. The CAN controller core is an open-source design by Igor Mohor.
+All results come from simulation, formal proof and post-layout sign-off. The chip was not fabricated. The pad ring is drawn from the pad sizes in the library, so the die sizes are estimates. The conventional chip has nine scan pins and a four-pin JTAG port. With one test pin instead of JTAG, its die would be about as small as mine. The CAN controller core is an open-source design by Igor Mohor.
 
 The RTL, scripts and test patterns are kept in a private repository.
 
