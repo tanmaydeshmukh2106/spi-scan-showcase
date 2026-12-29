@@ -1,139 +1,221 @@
 # SPI-Scan
 
-**A CAN controller chip that is tested completely through the SPI port it already has.**
+Scan and memory test of an SPI-attached chip through its functional SPI port, without dedicated test pins. The test vehicle is a CAN controller taken from RTL to a signed-off layout in the SAED 32/28 nm educational library.
 
-Tanmay Deshmukh, Vellore Institute of Technology
+![Placement in IC Compiler II with the test engine, test lock, SPI slave and SRAMs marked, and a list of the main parameters.](images/hero.png)
 
-![A chip on a green circuit board. Four gold SPI wires leave it and 13 dashed outlines mark test pins it does not need. 10 signal pins instead of 23, 99.17% stuck-at coverage, 95.72% transition coverage, 70 of 70 injected faults found.](images/hero.png)
+*IC Compiler II, routed block. Blue: test engine, red: test lock, green: SPI slave. The names of the memory macros are covered.*
 
-Every chip is tested before it ships, and that test usually needs pins of its own. On a small chip those pins cost space, and once the chip sits on a board they lead nowhere.
+**Contents:** [Architecture](#1-architecture) · [Pins](#2-pins-and-lane-modes) · [Test sequence](#3-test-sequence) · [Scan and capture](#4-scan-and-capture) · [Memory self-test](#5-memory-self-test) · [Test lock](#6-test-lock) · [Implementation](#7-implementation) · [Results](#8-results) · [Verification](#9-verification) · [Fault viewer](#10-fault-viewer) · [Limits](#11-limits)
 
-SPI-Scan is a CAN controller chip that gets its full scan and memory test through the SPI port it already has. I built it three times around the same core, once with nine scan pins and JTAG, once with scan pins shared with normal ones, and once with SPI-Scan. All three went from RTL to a signed-off layout with pads in a 32&nbsp;nm educational library.
+## 1. Architecture
 
-There is a five-page [picture story](docs/SPI-Scan_Story.pdf) without the jargon, a five-page [technical article](docs/SPI-Scan_Article.pdf) for engineers, and a page with [all the results](RESULTS.md).
+![Block diagram: SPI slave, test lock, test engine, clock and reset control, and the CAN controller with decompressor, 32 chains, compactor and two memories.](images/architecture.png)
 
-## At a glance
-
-| | Scan pins and JTAG | Shared scan pins | SPI-Scan |
-|---|---|---|---|
-| Signal pins | 23 | 12 | **10** |
-| Die width with pads | 880 µm | 830 µm | **835 µm** |
-| Scan and memory test, one chip | 0.93 ms | 0.93 ms | **0.98 ms** |
-| Chips at once on a 64-channel tester | 12 | 14 | **29** |
-| Same test on a finished board | rarely, the test pins usually lead nowhere | no, the shared pins are wired to other parts | **yes, over four wires** |
-
-The core has 652 flip-flops and two memories. The tests reach 99.17% stuck-at and 95.72% transition coverage of it, and they found all 70 faults I injected at random.
-
-**On this page:** [Break it yourself](#break-it-yourself) · [The chip](#the-chip) · [How it works](#how-it-works) · [How I built it](#how-i-built-it) · [What it saves and what it costs](#what-it-saves-and-what-it-costs) · [Does it find broken chips?](#does-it-find-broken-chips) · [What simulation missed](#what-simulation-missed) · [Would the tests notice?](#would-the-tests-notice) · [Terms](#terms) · [Scope](#scope)
-
-## Break it yourself
-
-![The demo page. A broken gate is marked on the layout, the wrong value spreads through the gates behind it, and a panel says that ordinary software would not notice but the test over SPI found it.](images/demo.png)
-
-Download the [demo page](docs/demo.html) and open it in a browser. Click any of the 4,746 parts of the real layout, and it shows whether the test notices. The ringed ones were also tried on the complete chip in simulation.
-
-## The chip
-
-![Three views of the finished layout, zooming from the whole 0.2 mm core with its two memories into the test engine and down to single 56 nm wires.](images/layout.png)
-
-These are the real wires of the finished layout ([full size](images/layout_full.jpg)). The two dark fields are memories. The gold area at the right edge is the test engine I added. With its lock it takes 7% of the core.
-
-All three chips are clean in design rules (DRC), match their netlist (LVS) and pass equivalence checks. They meet timing at the slow and the fast corner with 10% on-chip variation and crosstalk.
-
-## How it works
-
-![Block diagram. The SPI pins feed an SPI slave, a test lock and a test engine. The engine drives the decompressor and 30 scan chains of the CAN controller, collects the answers in a 32-bit signature register and starts the self-test of two memories.](images/architecture.png)
-
-In normal use the SPI slave reads and writes the registers of the CAN controller. One frame with the right 128-bit key opens the test lock (A), and a wrong key shuts it until the next reset. Once it is open, the engine (B) turns SPI frames into scan data, scan enable and a clock, so the core runs straight from the SPI clock.
-
-The compression logic (D) spreads four inputs over 32 short chains, so a pattern loads in 23 clocks. The answers fold into a 32-bit signature (C), and the tester reads one number per block of patterns. Wrapper cells (E) reach the logic at the edge of the core. One more frame starts the memory self-test (F), which writes and reads every bit and names the columns that failed.
-
-![The 30 scan chains drawn over the finished layout. Every dot is one of 652 flip-flops and each line joins 21 or 22 of them.](images/chains.png)
-
-A slow gate only shows up when two clock edges come exactly one period apart. The last shift is the first edge and the capture is the second, so the SPI clock alone tests the chip at its full 50 MHz.
-
-![Waveform of one launch and capture, 20 ns apart, with scan data on MOSI, RX, MISO and CLKOUT.](images/capture.png)
-
-This is the gate-level simulation in production mode, with four data lanes. The grey stretch on CLKOUT means that nothing drives the pin.
-
-## How I built it
-
-![Flow from RTL through synthesis, scan insertion, place and route and sign-off to a timed replay, with a formal proof and a path that turns ATPG patterns into SPI frames.](images/flow.png)
-
-| Step | What I did | Tools |
+| | Block | Function |
 |---|---|---|
-| Design | Wrote the test lock, test engine, SPI port and memory self-test in Verilog around an open-source CAN controller | VCS, Verdi |
-| Synthesis | Turned the code into gates, with clock gating | Design Compiler |
-| Scan | Linked 652 flip-flops into 30 short chains with compression, so a pattern loads in 23 clocks | DFTMAX |
-| Patterns | Generated 1,791 patterns and packed them into SPI frames | TestMAX ATPG, my own Python |
-| Proof | Proved the lock for every order of pin edges | VC Formal |
-| Layout | Placed and routed three chips, with wire-bond pads around them | IC Compiler II |
-| Sign-off | Checked design rules, netlist, equivalence, timing and power | IC Validator, Formality, PrimeTime, PrimePower |
-| Fault grading | Measured what the tests catch in the core and in the test logic itself | Z01X |
-| Replay | Ran every pattern on the finished layout with real wire delays at 50 MHz, without a mismatch | VCS |
-| Board test | Wrote the C library that runs the patterns from a microcontroller, and ran it against the gate-level chip | C, VCS |
+| | SPI slave | Register access in normal use. Disconnected from the pins in test mode |
+| A | Test lock | Compares a 128-bit key bit by bit as it arrives. 14 flip-flops, no storage of the key attempt |
+| B | Test engine | Decodes test frames, distributes the data lanes, counts shifts, times scan enable and capture |
+| C | MISR | 32-bit signature register, fed by the four compactor outputs on every shift |
+| D | Codec | DFTMAX, 4 inputs to 32 chains to 4 outputs |
+| E | Wrapper | 29 cells on the register bus, whose signals the tester cannot drive in test mode |
+| F | Memory self-test | March controller for two dual-port SRAMs (64 x 8 and 64 x 5) |
 
-Everything is built in the SAED 32/28 nm educational library.
+In test mode the core runs from SCK through a clock gate in the engine, so there is no clock crossing during shift. The access logic itself (SPI slave, lock, engine) is not on the scan chains, because it is the access path. It is graded separately, see [Results](#8-results).
 
-## What it saves and what it costs
+## 2. Pins and lane modes
 
-![The three dies to scale. With scan pins and JTAG the chip has 23 signal pins and is 880 µm wide. With shared scan pins it has 12 and is 830 µm wide. SPI-Scan has 10 and is 835 µm wide.](images/dies.png)
+The chip has 10 signal pins. None is reserved for test.
 
-Next to the chip with its own scan pins, SPI-Scan drops 13 pins and 10% of the die area. Sharing scan pins with normal pins makes a chip just as small. That test stops working once the chip is on a board, because the shared pins are then wired to other parts. SPI-Scan keeps working there.
+| Pin | Normal use | x1 | x2, stream | x4, signature |
+|---|---|---|---|---|
+| SCK | SPI clock | shift clock | shift clock | shift clock |
+| CS_n | frame | frame | frame | frame |
+| MOSI | data in | scan in | scan in 0 | scan in 0 |
+| MISO | data out | scan out or signature | scan out 0 | scan in 2, then signature |
+| RX | CAN receive | ignored | scan in 1 | scan in 1 |
+| CLKOUT | divided clock | low | scan out 1 | scan in 3 |
+| TX | CAN transmit | recessive | recessive | recessive |
+| INT_n | interrupt | inactive | inactive | inactive |
+| CLK, RST_n | clock, reset | clock, reset | clock, reset | clock, reset |
 
-The scan and memory test of one chip takes 0.98 ms instead of 0.93 ms, which is 6% longer. A factory tests many chips side by side, though, and there fewer pins count.
+- **x4** is the production mode. All four lanes carry patterns in and the responses stay on the chip as a signature, so one SCK cycle is one shift.
+- **x2** returns every response bit, for diagnosis on a tester.
+- **x1** needs only the four SPI wires and works on a finished board.
 
-![A tester with 64 channels holds 12 chips with scan pins and JTAG, 14 with shared scan pins or 29 SPI-Scan chips. The test time per chip is 77, 66 and 34 microseconds.](images/tester.png)
+TX is held recessive in all test modes, so a test on a board cannot disturb the CAN bus.
 
-I simulated the 29 chips together at gate level, with three of them broken. The 26 good ones passed and the three broken ones were rejected. The other two numbers are calculated from the pin counts.
+## 3. Test sequence
 
-## Does it find broken chips?
+Everything is sent as SPI frames (mode 0, one frame per CS_n low phase).
 
-![Map of the 70 injected faults on the layout. The test over SPI found all 70. A software check found 24.](images/faults.png)
-
-A microcontroller can run the same patterns on a finished board over plain four-wire SPI, in 17.9 ms with a 44 KB image. I compiled that C library into the gate-level simulation and broke the chip 70 times at random. The test caught every fault. For the 60 faults in the logic the log led back to the broken spot, and for the 10 at the memories the self-test named the failing columns.
-
-## What simulation missed
-
-A test lock has to hold for every order of clock, chip select and reset edges, and no simulation covers them all. So I proved it formally.
-
-The proof also turned up two bugs in the logic around the lock. A pattern frame cut short could leave scan enable on in normal use, and a reset in the middle of a frame could let one extra test clock through. My simulations had missed both. They are fixed, and the proof now covers them.
-
-The memory in the library had a surprise too. One of its address pins has no wire in the layout that comes with it, so half of the memory could never be written. The netlist check found it, and I repaired the pin before finishing the chips.
-
-## Would the tests notice?
-
-A test that cannot fail proves nothing. So one command runs all 74 checks of the project in about 10 minutes, and 15 of them must fail. Most of those run on a design with a bug planted on purpose. The first time, one bug got through. My bench for the memory self-test counted 64 missed faults out of 4,000 and still reported a pass. It judges the count now. The real design finds all of them.
-
-Another check starts the finished chip, with its real wire delays, from 24 random power-up states. It sends and receives its CAN messages correctly from every one of them.
-
-## Read more
-
-<p>
-  <a href="docs/SPI-Scan_Story.pdf"><img src="images/story.png" width="49%" alt="Cover of the picture story, How do you test a chip without test pins?"></a>
-  <a href="docs/SPI-Scan_Article.pdf"><img src="images/article.png" width="49%" alt="First page of the article, Scan test without scan pins"></a>
-</p>
-
-## Terms
-
-| Term | Meaning |
+| Frame | Purpose |
 |---|---|
-| Scan chain | The chip's flip-flops linked into a shift register, so a test can set and read them |
-| Stuck-at fault | A wire that behaves as if it were tied to 0 or 1 |
-| Transition fault | A gate that still switches, but too slowly |
-| Coverage | The share of testable faults that the test catches |
-| ATPG | Automatic test pattern generation, a tool that finds the bits that expose each fault |
-| MISR | A register that folds many answers into one short signature |
-| Sign-off | The final checks a layout has to pass before it could be manufactured |
+| UNLOCK | 128-bit key, one attempt per reset |
+| CONFIG | shift length, lane mode, stream or signature, capture type and slot length |
+| PATTERN | any number of patterns: load, capture slot, load, capture slot, ... |
+| UNLOAD | shifts out the last response, no capture |
+| SIGNATURE | returns the MISR and clears it |
+| STATUS | returns the mode and error flags |
+| MEMTEST | runs the memory self-test, one memory access per SCK cycle |
+| EXIT | leaves test mode and resets the core |
 
-## Scope
+A block is CONFIG, PATTERN, UNLOAD, SIGNATURE. Blocks do not depend on each other, so a failing block can be repeated on its own in stream mode to get every failing bit. A frame that ends in the middle of a slot sets an error flag.
 
-All results come from simulation, formal proof and post-layout sign-off. The chip was not fabricated. The CAN controller core is an open-source design by Igor Mohor.
+The patterns come from TestMAX as STIL. A retargeter written in Python turns them into frames, computes the expected signatures with a bit-exact model of the MISR, and writes the vectors for simulation and the image for a microcontroller.
 
-The RTL, scripts and test patterns are kept in a private repository. This one holds the pictures, the results and the write-ups.
+## 4. Scan and capture
 
-## Feedback
+![Left: one scan chain of 22 flip-flops drawn on the placement. Right: four lanes feed the decompressor, 30 core chains and 2 wrapper chains run to the compactor, whose outputs go to the MISR.](images/chains.png)
 
-If you work in DFT or ASIC design, I would like to know what you would have done differently and where this would break in a real product. Students are welcome to ask about any step. Please [open an issue](https://github.com/tanmaydeshmukh2106/spi-scan-showcase/issues).
+*(a) The flip-flops of one chain at their real positions, joined in shift order. The lines show the order, not the routed wires. (b) All 32 chains shift in parallel. While a pattern shifts in, the response to the previous one shifts out.*
 
-© 2026 Tanmay Deshmukh. Please ask before reusing the pictures or the text.
+The 652 flip-flops of the core form 30 chains of 21 or 22 cells, and the wrapper forms two short ones. One load takes 23 shifts.
+
+| Capture type | Action after the last shift | Used for |
+|---|---|---|
+| Single | one clock pulse, one SCK period after the last shift | 700 stuck-at patterns, 927 transition patterns launched by the last shift |
+| Launch and capture | two clock pulses, one SCK period apart | 164 transition patterns for faults that a shift cannot launch |
+| Reset | pulse on the core reset | faults on the reset path |
+
+![Waveform of SCK, four data lanes, scan enable and core clock around one launch and capture, 20 ns apart.](images/capture.png)
+
+*Launch on shift in x4 mode, from the gate-level simulation. CLKOUT is not driven where the line is grey.*
+
+At 50 MHz SCK the launch-to-capture time is one functional clock period, so the transition test runs at speed without an on-chip clock controller. The cost is a fast scan enable: it has to settle at every flip-flop within half a period, 10 ns. An on-chip clock controller was tried in the first version and reached 72.55% transition coverage, against 95.77% with launch on shift.
+
+## 5. Memory self-test
+
+March C- with an extra read, plus one element that uses both ports in the same clock. It runs for four data backgrounds (00, 55, 33, 0F).
+
+| Element | Address order | Operations |
+|---|---|---|
+| M0 | up | w0 |
+| M1 | up | r0, w1 |
+| M2 | up | r1, w0, r0 |
+| M3 | down | r0, w1 |
+| M4 | down | r1, w0 |
+| M5 | up | r0 |
+| M6 | up | r0 on port 1 while port 2 writes 0 at the complementary address |
+
+One run is 3,072 memory accesses at the SCK rate. Every failing comparison appears on MISO in the cycle it happens, and a good memory sends an exact number of zeros before the pass flag. A stuck output therefore cannot look like a pass. The host can also select a single data column, which locates the defect.
+
+During scan the memories are switched off and their input signals are folded back through XOR gates, so no unknown value reaches the signature.
+
+## 6. Test lock
+
+- Test mode opens only after one frame of the exact length with the right key.
+- Any wrong attempt locks the port until the next chip reset.
+- Leaving test mode resets the core, so no test state remains in the registers.
+- Scan enable, test clock and memory test are gated with test mode at the core boundary.
+
+The lock prevents accidental and casual entry. The key travels unencrypted, so it does not protect against someone who can record the SPI bus.
+
+## 7. Implementation
+
+![Flow: RTL, synthesis and scan, place and route, sign-off, timed replay, with formal proof and the ATPG to SPI frame path.](images/flow.png)
+
+| Step | Tool | Outcome |
+|---|---|---|
+| RTL simulation, debug | VCS, Verdi | |
+| Synthesis, clock gating | Design Compiler | register banks of 4 flip-flops or more are gated |
+| Scan insertion, compression | DFTMAX | 32 chains, 4 in, 4 out |
+| Pattern generation | TestMAX ATPG | 1,791 patterns |
+| Formal proof | VC Formal | 10 properties proven |
+| Fault simulation | Z01X | core and access logic, fault by fault |
+| Equivalence | Formality | RTL, scan netlist and routed netlist |
+| Place and route | IC Compiler II | 192.2 x 192.2 µm, 4,744 cells and two memories |
+| Timing, power | PrimeTime, PrimePower | two corners, crosstalk, 10% on-chip variation |
+| DRC, LVS, density | IC Validator | block and pad ring |
+| Pattern retargeting | own Python | STIL to SPI frames |
+| Host library | own C | runs the program from a microcontroller |
+
+![Screenshots from IC Compiler II: the routed block and a close-up of the test engine with cell instances, signal wires and supply straps.](images/layout.png)
+
+*IC Compiler II. Library cell names are removed from (b), which leaves small gaps in some wires. A [rendering of all routed metal layers](images/layout_full.jpg) is in the images folder.*
+
+Two conventional chips went through the same flow for comparison. They have the same core, memories and patterns, and differ only in how the scan ports reach the pins.
+
+## 8. Results
+
+| | Scan pins + JTAG | Shared scan pins | SPI-Scan |
+|---|---|---|---|
+| Signal pins | 23 | 12 | 10 |
+| Die side with pads | 880 µm | 830 µm | 835 µm |
+| Scan patterns and memory self-test at 50 MHz | 0.925 ms | 0.925 ms | 0.981 ms |
+| Chips in parallel on 64 tester channels | 12 | 14 | 29 |
+| Test time per chip in parallel | 77 µs | 66 µs | 34 µs |
+
+| Coverage | Stuck-at | Transition |
+|---|---|---|
+| Core, scan patterns | 97.73% | 95.72% |
+| Core, with memory self-test, register checks and loopback | 99.06% | |
+| Core, with the interface test | 99.17% | |
+| Access logic (lock, engine, SPI slave, clock control) | 86.9% | |
+
+![The three dies to scale with their pads. 880, 830 and 835 µm.](images/dies.png)
+
+The die is 10% smaller in area than the chip with dedicated scan pins and 1.2% larger than the one with shared pins. Shared scan pins are wired to other parts once the chip is on a board, so that test cannot be repeated there.
+
+Test time, coverage loss by cause, timing, sign-off, power and fault injection are in **[RESULTS.md](RESULTS.md)**.
+
+## 9. Verification
+
+| Check | Result |
+|---|---|
+| Pattern replay on the routed netlist with extracted delays, 50 MHz, timing checks on, through the pad cells | 1,791 patterns, 0 mismatches, all three chips |
+| Every response bit compared in stream mode | 167,584 bits, 0 mismatches |
+| Reference: TestMAX's own testbench on the scan netlist | 0 mismatches |
+| Same CAN traffic through the version with a flip-flop buffer and the version with SRAMs | 5,936 bytes read, all equal |
+| Start from random power-up states, with delays | 24 of 24 |
+| 29 chips on one tester, 3 of them defective | 26 accepted, 3 rejected |
+
+**Formal properties.** The harness changes at most one pin per step, so every order of clock, chip select and reset edges is covered.
+
+| Property | Result |
+|---|---|
+| Test mode opens only with the right frame, and that frame does open it | proven |
+| After a failed attempt it stays closed until reset | proven |
+| Test mode changes only at a rising CS_n or in reset | proven |
+| Outside test mode the core sees no scan enable, test clock or memory test | proven |
+| In test mode TX and INT_n stay inactive | proven |
+| Scan and memory test never overlap | proven |
+
+Proving the fourth property exposed two RTL bugs that simulation had not. A cut-off pattern frame could leave scan enable high in normal use, and a reset in the middle of a frame could let one test clock pulse through. Both signals are now gated with test mode.
+
+**Regression.** One command repeats all simulations and proofs, 74 checks in about 10 minutes. 15 of them must fail, most on a design with a planted bug, to show that the checks can detect errors.
+
+## 10. Fault viewer
+
+[![The fault viewer: placement on the left with one fault, its propagation and the scan path, result panel on the right.](images/demo.png)](https://tanmaydeshmukh2106.github.io/spi-scan-showcase/docs/demo.html)
+
+**[Open the viewer](https://tanmaydeshmukh2106.github.io/spi-scan-showcase/docs/demo.html)** (runs in the browser, no installation). It shows the fault simulation result for every cell output on the routed placement.
+
+1. Click a cell. Scroll to zoom, drag to pan.
+2. Choose stuck-at-0 or stuck-at-1 on the right.
+3. The panel says whether the test program detects the fault, and by which part of the program.
+4. Cells with a ring were also injected into a simulation of the complete chip. For these it shows the first failing pattern, how the error propagates (red), the scan path that shifts it out (white) and the diagnosis.
+5. *Show undetected* colours the cells whose faults the program misses.
+
+## 11. Limits
+
+- No silicon. All results come from simulation, formal proof and post-layout sign-off in an educational library.
+- The host library ran against the gate-level chip in simulation, not on a microcontroller.
+- At 10 MHz on a board the program covers stuck-at faults only. Transition faults need the 50 MHz production run.
+- Values for 12 and 14 parallel chips are calculated from pin counts. The value for 29 is simulated.
+- The density deck of the kit flags the area over the memories. The limits of the design-rule manual are met.
+
+## Files
+
+| Path | Contents |
+|---|---|
+| [RESULTS.md](RESULTS.md) | Measurements in detail |
+| [docs/SPI-Scan_Article.pdf](docs/SPI-Scan_Article.pdf) | Five-page technical article |
+| [docs/SPI-Scan_Story.pdf](docs/SPI-Scan_Story.pdf) | Five-page introduction for readers outside the field |
+| [docs/demo.html](docs/demo.html) | Fault viewer |
+| `images/` | Figures |
+
+RTL, scripts and test patterns are in a private repository. The CAN controller core is an open-source design by Igor Mohor.
+
+Tanmay Deshmukh, Vellore Institute of Technology. Questions and corrections are welcome in the [issues](https://github.com/tanmaydeshmukh2106/spi-scan-showcase/issues). © 2026, please ask before reusing figures or text.
