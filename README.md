@@ -70,7 +70,7 @@ The memory in the library had a surprise too. One of its address pins has no wir
 
 A test that cannot fail proves nothing. So one command runs all 74 checks of the project in about 10 minutes, and 15 of them must fail, because they run on a design with a bug planted on purpose. The first time, one bug got through. My bench for the memory self-test counted 64 missed faults out of 4,000 and still reported a pass. It judges the count now. The real design finds all of them.
 
-Another check starts the finished chip from random power-up states. An early version of that simulation froze for 11 of 24 states, while the source code ran fine in all of them. The cause was a register without a reset that picked up an unknown value in the first nanosecond. Source code simulation hides such values, gates with real delays do not.
+Another check starts the finished chip, with its real wire delays, from 24 random power-up states. It sends and receives its CAN messages correctly from every one of them.
 
 ## The flow
 
