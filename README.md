@@ -76,7 +76,7 @@ Another check starts the finished chip, with its real wire delays, from 24 rando
 
 ![Flow from RTL through synthesis, scan insertion, place and route and sign-off to a timed replay, with a formal proof and a path that turns ATPG patterns into SPI frames.](images/flow.png)
 
-Built with Design Compiler, DFTMAX, TestMAX ATPG, VC Formal, VCS, Z01X, Formality, IC Compiler II, PrimeTime, PrimePower and IC Validator in the SAED 32/28 nm educational library. The retargeter that turns ATPG patterns into SPI frames is my own Python, and the library for the board is C.
+Built with Design Compiler, DFTMAX, TestMAX ATPG, VC Formal, VCS, Verdi, Z01X, Formality, IC Compiler II, PrimeTime, PrimePower and IC Validator in the SAED 32/28 nm educational library. The retargeter that turns ATPG patterns into SPI frames is my own Python, and the library for the board is C.
 
 ## Read more
 
